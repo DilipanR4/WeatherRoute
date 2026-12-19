@@ -13,15 +13,31 @@ import {
   TripSummaryItem,
 } from '@/types/routing';
 
-function normalizeApiBaseUrl(raw?: string): string {
-  const trimmed = (raw || 'http://localhost:8000').trim().replace(/\/+$/, '');
-  if (!/^https?:\/\//i.test(trimmed)) {
-    return `https://${trimmed}`;
+export function resolveApiBaseUrl(raw?: string, isProd = import.meta.env.PROD): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) {
+    if (isProd) {
+      throw new Error('VITE_API_BASE_URL must be configured in production.');
+    }
+    return 'http://localhost:8000';
   }
-  return trimmed;
+  if (trimmed.startsWith('/')) {
+    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}": relative paths are not allowed.`);
+  }
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}".`);
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
+    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}".`);
+  }
+  return parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, ''));
 }
 
-const API_BASE_URL = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,

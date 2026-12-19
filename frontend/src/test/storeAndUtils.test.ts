@@ -5,6 +5,7 @@ import {
   estimateFuelAndWeatherEta,
   simulateCheckpointRisk,
 } from '@/utils/exportDispatch';
+import { resolveApiBaseUrl } from '@/services/apiClient';
 import { useRoutingStore } from '@/store/useRoutingStore';
 import { CheckpointItem, RouteItem } from '@/types/routing';
 
@@ -110,5 +111,12 @@ describe('Formatters and Zustand Store', () => {
     expect(share).toContain('Mumbai -> Pune');
     expect(share).toContain('Lonavala');
     expect(share).toContain('Khalapur Plaza');
+  });
+
+  it('validates and normalizes VITE_API_BASE_URL', () => {
+    expect(resolveApiBaseUrl('https://api.example.com/', true)).toBe('https://api.example.com');
+    expect(resolveApiBaseUrl('api.example.com', true)).toBe('https://api.example.com');
+    expect(() => resolveApiBaseUrl('', true)).toThrow(/VITE_API_BASE_URL/);
+    expect(() => resolveApiBaseUrl('/auth', true)).toThrow(/relative paths/);
   });
 });
