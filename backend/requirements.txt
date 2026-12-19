@@ -1,0 +1,31 @@
+# Core Django & DRF
+Django==5.1.4
+djangorestframework==3.15.2
+djangorestframework-simplejwt==5.4.0
+django-cors-headers==4.6.0
+django-filter==24.3
+drf-spectacular==0.28.0
+
+# Database & Caching
+psycopg[binary]==3.2.3
+dj-database-url==2.3.0
+redis==5.2.1
+django-redis==5.4.0
+
+# Async tasks
+celery==5.4.0
+
+# HTTP Client & Resilience
+httpx==0.28.1
+tenacity==9.0.0
+
+# Geometry / Timezones / Config
+python-dotenv==1.0.1
+timezonefinder==6.5.7
+gunicorn==23.0.0
+whitenoise==6.8.2
+
+# Observability
+prometheus-client==0.21.1
+python-json-logger==3.2.1
+sentry-sdk==2.19.2

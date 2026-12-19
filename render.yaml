@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: weather-truck-routing-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: standard
+    healthCheckPath: /health
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: DEBUG
+        value: "false"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: JWT_SIGNING_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: weather-truck-routing-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: weather-truck-routing-redis
+          property: connectionString
+      - key: ROUTING_PROVIDER
+        value: osrm
+      - key: WEATHER_PROVIDER
+        value: open_meteo
+
+  - type: worker
+    name: weather-truck-routing-celery
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: celery -A config worker --loglevel=info --concurrency=4
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: DATABASE_URL
+        fromDatabase:
+          name: weather-truck-routing-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: weather-truck-routing-redis
+          property: connectionString
+
+  - type: redis
+    name: weather-truck-routing-redis
+    plan: starter
+    maxmemoryPolicy: allkeys-lru
+
+databases:
+  - name: weather-truck-routing-db
+    plan: standard
+    postgresMajorVersion: "16"

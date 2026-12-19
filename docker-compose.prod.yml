@@ -1,0 +1,21 @@
+version: "3.9"
+
+services:
+  backend:
+    build:
+      target: production
+    command: gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4 --worker-class gthread --threads 4 --timeout 60 --access-logfile - --error-logfile -
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      DEBUG: "false"
+    volumes:
+      - static_volume:/app/staticfiles
+
+  frontend:
+    build:
+      target: production
+    ports:
+      - "3000:80"
+
+  nginx:
+    profiles: []
