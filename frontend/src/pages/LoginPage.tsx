@@ -7,6 +7,62 @@ import { useToastStore } from '@/store/useToastStore';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 
+function extractAuthErrorMessage(err: unknown, mode: 'login' | 'register'): string {
+  const axiosErr = err as {
+    response?: {
+      status?: number;
+      data?: {
+        error?: {
+          message?: string;
+          details?: Record<string, string[] | string>;
+        };
+      };
+    };
+  };
+
+  if (!axiosErr?.response) {
+    return 'Unable to reach the authentication server. Verify the backend URL and CORS configuration.';
+  }
+
+  const { status, data } = axiosErr.response;
+  const details = data?.error?.details;
+  if (status === 400 && details && typeof details === 'object') {
+    const messages = Object.entries(details)
+      .flatMap(([field, val]) => {
+        const list = Array.isArray(val) ? val : [String(val)];
+        return list.map((m) => (field === 'non_field_errors' ? m : `${field}: ${m}`));
+      })
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.join(' ');
+    }
+  }
+
+  const serverMessage = data?.error?.message;
+  if (status === 401) {
+    return serverMessage || 'Invalid username or password.';
+  }
+  if (status === 403) {
+    return serverMessage || 'Request forbidden (403). Verify CSRF/CORS origin settings.';
+  }
+  if (status === 404) {
+    return 'Authentication endpoint not found (404). Check VITE_API_BASE_URL.';
+  }
+  if (status === 429) {
+    return 'Too many authentication attempts. Please wait a minute and try again.';
+  }
+  if (status && status >= 500) {
+    return 'Server error during authentication. Check backend logs and database migrations.';
+  }
+
+  return (
+    serverMessage ||
+    (mode === 'register'
+      ? 'Driver registration failed. Please check your details.'
+      : 'Authentication failed. Check credentials and try again.')
+  );
+}
+
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const setSession = useAuthStore((s) => s.setSession);
@@ -38,10 +94,7 @@ export const LoginPage: React.FC = () => {
       });
       navigate('/');
     } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
-          ?.message || 'Authentication failed. Check credentials and try again.';
-      setErrorMsg(msg);
+      setErrorMsg(extractAuthErrorMessage(err, mode));
     } finally {
       setLoading(false);
     }
