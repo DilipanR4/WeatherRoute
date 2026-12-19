@@ -4,6 +4,7 @@ import {
   AuditLogEntry,
   AuthResponse,
   DepartureWindowsResponse,
+  GeocodeSuggestion,
   HeatmapResponse,
   PlanRoutePayload,
   RouteItem,
@@ -16,7 +17,7 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30_000,
+  timeout: 60_000,
   headers: {
     'Content-Type': 'application/json',
   },
@@ -147,5 +148,15 @@ export const routingApi = {
       params: { lat, lon },
     });
     return data;
+  },
+  autocompleteLocations: async (
+    q: string,
+    bias?: { lat: number; lon: number } | null
+  ): Promise<GeocodeSuggestion[]> => {
+    const { data } = await apiClient.get<{ suggestions: GeocodeSuggestion[] }>(
+      '/geocode/autocomplete',
+      { params: { q, ...(bias ? { lat: bias.lat, lon: bias.lon } : {}) } }
+    );
+    return data.suggestions ?? [];
   },
 };

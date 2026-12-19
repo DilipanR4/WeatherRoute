@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from domain.entities import Coordinate, HeatmapCell, WeatherForecastPoint
 from domain.exceptions import DomainValidationError, ExternalProviderError
@@ -403,7 +404,7 @@ class OpenMeteoWeatherService(BaseBatchWeatherService):
         forecast_days: int = 3,
     ) -> list[WeatherForecastPoint]:
         days = min(max(1, forecast_days), 7)
-        bucket_key = (round(coordinate.lat * 10) / 10.0, round(coordinate.lon * 10) / 10.0, days)
+        bucket_key = (round(coordinate.lat * 4) / 4.0, round(coordinate.lon * 4) / 4.0, days)
         if bucket_key in self._series_cache:
             return self._series_cache[bucket_key]
         if bucket_key in self._series_inflight:
@@ -454,6 +455,13 @@ class OpenMeteoWeatherService(BaseBatchWeatherService):
                 "forecast_days": min(max(1, forecast_days), 7),
             },
         )
+        return self._parse_hourly_payload(data, coordinate)
+
+    def _parse_hourly_payload(
+        self,
+        data: dict[str, Any],
+        coordinate: Coordinate,
+    ) -> list[WeatherForecastPoint]:
         hourly = data.get("hourly", {})
         times = hourly.get("time", [])
         if not times:
@@ -490,6 +498,84 @@ class OpenMeteoWeatherService(BaseBatchWeatherService):
                 )
             )
         return points
+
+    async def _prefetch_batch_coordinates(
+        self,
+        coordinates: Sequence[Coordinate],
+        forecast_days: int = 3,
+    ) -> None:
+        days = min(max(1, forecast_days), 7)
+        unique_missing: dict[tuple[float, float, int], Coordinate] = {}
+        for coord in coordinates:
+            bkey = (round(coord.lat * 4) / 4.0, round(coord.lon * 4) / 4.0, days)
+            if bkey not in self._series_cache and bkey not in unique_missing:
+                unique_missing[bkey] = coord
+
+        missing_items = list(unique_missing.items())
+        chunk_size = 8
+        chunks = [missing_items[i : i + chunk_size] for i in range(0, len(missing_items), chunk_size)]
+
+        async def _fetch_chunk(chunk: list[tuple[tuple[float, float, int], Coordinate]]) -> None:
+            async with self._semaphore:
+                if len(chunk) == 1:
+                    bkey, coord = chunk[0]
+                    self._series_cache[bkey] = await self._fetch_hourly_uncached(coord, days)
+                    return
+
+                lats = ",".join(str(c.lat) for _, c in chunk)
+                lons = ",".join(str(c.lon) for _, c in chunk)
+                data = await self._http.request_json(
+                    provider=self.provider_name,
+                    method="GET",
+                    url=f"{self._base_url}/v1/forecast",
+                    params={
+                        "latitude": lats,
+                        "longitude": lons,
+                        "hourly": ",".join([
+                            "temperature_2m",
+                            "relative_humidity_2m",
+                            "rain",
+                            "snowfall",
+                            "wind_speed_10m",
+                            "wind_gusts_10m",
+                            "visibility",
+                            "weather_code",
+                        ]),
+                        "temperature_unit": "fahrenheit",
+                        "wind_speed_unit": "mph",
+                        "precipitation_unit": "inch",
+                        "timezone": "UTC",
+                        "forecast_days": days,
+                    },
+                )
+                items = data.get("items")
+                if isinstance(items, list) and len(items) == len(chunk):
+                    for (bkey, coord), item_payload in zip(chunk, items, strict=True):
+                        self._series_cache[bkey] = self._parse_hourly_payload(item_payload, coord)
+                else:
+                    for bkey, coord in chunk:
+                        self._series_cache[bkey] = self._parse_hourly_payload(data, coord)
+
+        if chunks:
+            await asyncio.gather(*(_fetch_chunk(ch) for ch in chunks))
+
+    async def get_batch_forecasts(
+        self,
+        requests: Sequence[tuple[Coordinate, datetime]],
+    ) -> list[WeatherForecastPoint]:
+        await self._prefetch_batch_coordinates([coord for coord, _ in requests], forecast_days=4)
+        return await super().get_batch_forecasts(requests)
+
+    async def get_48h_heatmap(
+        self,
+        southwest: Coordinate,
+        northeast: Coordinate,
+        start_time_utc: datetime,
+        hours: int = 48,
+    ) -> list[HeatmapCell]:
+        grid = _grid_points(southwest, northeast, steps=3)
+        await self._prefetch_batch_coordinates(grid, forecast_days=3)
+        return await super().get_48h_heatmap(southwest, northeast, start_time_utc, hours)
 
     async def get_forecast_at_time(
         self,

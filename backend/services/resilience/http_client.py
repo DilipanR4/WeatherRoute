@@ -38,7 +38,7 @@ class ResilientHttpClient:
 
     def _build_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            timeout=httpx.Timeout(self.timeout_seconds, connect=min(4.0, self.timeout_seconds)),
+            timeout=httpx.Timeout(self.timeout_seconds, connect=min(8.0, self.timeout_seconds)),
             limits=self._limits,
             follow_redirects=False,
         )

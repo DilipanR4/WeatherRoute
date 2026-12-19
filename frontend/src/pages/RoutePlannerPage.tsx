@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Calendar,
   Clock,
   Copy,
@@ -17,6 +18,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Input } from '@/components/ui/Input';
+import { LocationAutocompleteInput } from '@/components/ui/LocationAutocompleteInput';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
 import { RiskBadge } from '@/components/ui/RiskBadge';
@@ -37,12 +39,15 @@ import {
 } from '@/hooks/useRouteQueries';
 import { useRoutingStore } from '@/store/useRoutingStore';
 import { useToastStore } from '@/store/useToastStore';
+import { CheckpointItem, CoordinateInput, RiskLevel, RouteItem } from '@/types/routing';
 import { buildDriverShareText, exportRouteAsGpx } from '@/utils/exportDispatch';
 import { getDefaultDepartureLocalInput } from '@/utils/formatters';
 
 export const RoutePlannerPage: React.FC = () => {
   const [origin, setOrigin] = useState('Mumbai, India');
   const [destination, setDestination] = useState('Pune, India');
+  const [originCoords, setOriginCoords] = useState<CoordinateInput | null>(null);
+  const [destinationCoords, setDestinationCoords] = useState<CoordinateInput | null>(null);
   const [waypoints, setWaypoints] = useState<string[]>([]);
   const [departureLocal, setDepartureLocal] = useState(getDefaultDepartureLocalInput);
   const [loadWeightLbs, setLoadWeightLbs] = useState('38000');
@@ -51,6 +56,7 @@ export const RoutePlannerPage: React.FC = () => {
   const [avoidTolls, setAvoidTolls] = useState(false);
   const [rulesModalOpen, setRulesModalOpen] = useState(false);
   const [safeStopsEnabled, setSafeStopsEnabled] = useState(false);
+  const [threatPreset, setThreatPreset] = useState<'live' | RiskLevel>('live');
 
   const addToast = useToastStore((s) => s.addToast);
   const planMutation = usePlanRoutesMutation();
@@ -70,12 +76,63 @@ export const RoutePlannerPage: React.FC = () => {
     setIsHeatmapPlaying,
   } = useRoutingStore();
 
+  const displayedRoutes = useMemo<RouteItem[]>(() => {
+    if (!activeTrip) return [];
+    if (threatPreset === 'live') return activeTrip.routes;
+    const presetConfig: Record<
+      RiskLevel,
+      { hex: string; score: number; wind: number; rain: number; snow: number; vis: number; temp: number; label: string; rule: string | null }
+    > = {
+      Low: { hex: '#16A34A', score: 12, wind: 10, rain: 0, snow: 0, vis: 10, temp: 68, label: 'Clear Sky', rule: null },
+      Moderate: { hex: '#EAB308', score: 38, wind: 28, rain: 0.14, snow: 0, vis: 0.8, temp: 52, label: 'Breezy / Mist', rule: null },
+      High: { hex: '#F97316', score: 64, wind: 39, rain: 0.32, snow: 0, vis: 0.4, temp: 44, label: 'Dense Fog & Gale', rule: null },
+      Severe: { hex: '#DC2626', score: 86, wind: 42, rain: 0.35, snow: 1.8, vis: 0.3, temp: 31, label: 'Freezing Rain / Ice', rule: 'Simulated Severe Black Ice & Load Advisory' },
+      'No Travel': { hex: '#7F1D1D', score: 98, wind: 58, rain: 0.6, snow: 3.2, vis: 0.15, temp: 24, label: 'Blizzard / Whiteout', rule: '55+ mph wind & Whiteout: Always No Travel' },
+    };
+    const cfg = presetConfig[threatPreset];
+    return activeTrip.routes.map((route) => ({
+      ...route,
+      risk_summary: {
+        ...route.risk_summary,
+        max_risk_level: threatPreset,
+        max_risk_color: cfg.hex,
+        average_risk_score: cfg.score,
+      },
+      checkpoints: route.checkpoints.map((cp, idx) =>
+        idx === Math.floor(route.checkpoints.length / 2) || threatPreset === 'No Travel'
+          ? {
+              ...cp,
+              weather: cp.weather
+                ? {
+                    ...cp.weather,
+                    wind_speed_mph: cfg.wind,
+                    wind_gust_mph: cfg.wind + 10,
+                    rain_in_hr: cfg.rain,
+                    snow_in_hr: cfg.snow,
+                    visibility_miles: cfg.vis,
+                    temperature_f: cfg.temp,
+                    condition_label: cfg.label,
+                  }
+                : null,
+              risk: {
+                ...cp.risk,
+                risk_level: threatPreset,
+                risk_score: cfg.score,
+                color_hex: cfg.hex,
+                load_rule_triggered: cfg.rule,
+              },
+            }
+          : cp
+      ),
+    }));
+  }, [activeTrip, threatPreset]);
+
   const selectedRoute = useMemo(() => {
-    if (!activeTrip) return null;
+    if (!displayedRoutes.length) return null;
     return (
-      activeTrip.routes.find((r) => r.id === selectedRouteId) || activeTrip.routes[0] || null
+      displayedRoutes.find((r) => r.id === selectedRouteId) || displayedRoutes[0] || null
     );
-  }, [activeTrip, selectedRouteId]);
+  }, [displayedRoutes, selectedRouteId]);
 
   const selectedCheckpoint = useMemo(() => {
     if (!selectedRoute) return null;
@@ -100,16 +157,46 @@ export const RoutePlannerPage: React.FC = () => {
     };
   }, [activeTrip]);
 
-  const heatmapQuery = useHeatmap48hQuery(heatmapBounds, Boolean(activeTrip && showHeatmap));
+  const heatmapQuery = useHeatmap48hQuery(heatmapBounds, Boolean(activeTrip && (showHeatmap || forecastHourOffset > 0)));
   const currentHeatmapPoints = useMemo(() => {
     const frame = heatmapQuery.data?.frames[forecastHourOffset];
     return frame?.points ?? [];
   }, [heatmapQuery.data, forecastHourOffset]);
 
+  const inspectedCheckpoint = useMemo<CheckpointItem | null>(() => {
+    if (!selectedCheckpoint) return null;
+    if (forecastHourOffset === 0 || currentHeatmapPoints.length === 0 || !selectedCheckpoint.weather) {
+      return selectedCheckpoint;
+    }
+    const nearest = currentHeatmapPoints.reduce((best, pt) => {
+      const dBest = Math.hypot(best.lat - selectedCheckpoint.lat, best.lon - selectedCheckpoint.lon);
+      const dCur = Math.hypot(pt.lat - selectedCheckpoint.lat, pt.lon - selectedCheckpoint.lon);
+      return dCur < dBest ? pt : best;
+    }, currentHeatmapPoints[0]);
+
+    return {
+      ...selectedCheckpoint,
+      weather: {
+        ...selectedCheckpoint.weather,
+        temperature_f: nearest.temperature_f,
+        wind_speed_mph: nearest.wind_speed_mph,
+        rain_in_hr: nearest.rain_in_hr,
+        snow_in_hr: nearest.snow_in_hr,
+      },
+      risk: {
+        ...selectedCheckpoint.risk,
+        risk_level: nearest.risk_level,
+        color_hex: nearest.color_hex,
+      },
+    };
+  }, [selectedCheckpoint, forecastHourOffset, currentHeatmapPoints]);
+
   const buildPayload = () => ({
     origin: origin.trim(),
     destination: destination.trim(),
     waypoints: waypoints.map((w) => w.trim()).filter(Boolean),
+    origin_coords: originCoords,
+    destination_coords: destinationCoords,
     departure_time: new Date(departureLocal).toISOString(),
     load_weight_lbs: Number(loadWeightLbs),
     checkpoint_interval_miles: intervalMiles,
@@ -135,6 +222,7 @@ export const RoutePlannerPage: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setSafeStopsEnabled(false);
     const idempotencyKey =
       typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : undefined;
 
@@ -185,24 +273,45 @@ export const RoutePlannerPage: React.FC = () => {
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <div className="lg:col-span-2">
-            <Input
+            <LocationAutocompleteInput
               label="Origin"
               value={origin}
-              onChange={(e) => setOrigin(e.target.value)}
+              onChangeText={setOrigin}
+              onSelectCoords={setOriginCoords}
               required
+              allowCurrentLocation
+              biasCoords={destinationCoords || originCoords}
               leftIcon={<MapPin className="h-4 w-4" />}
-              placeholder="e.g., Denver, CO"
+              placeholder="e.g., Tiruppur, Tamil Nadu"
             />
           </div>
-          <div className="lg:col-span-2">
-            <Input
-              label="Destination"
-              value={destination}
-              onChange={(e) => setDestination(e.target.value)}
-              required
-              leftIcon={<Navigation className="h-4 w-4" />}
-              placeholder="e.g., Pune, India"
-            />
+          <div className="flex items-end gap-2 lg:col-span-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOrigin(destination);
+                setDestination(origin);
+                setOriginCoords(destinationCoords);
+                setDestinationCoords(originCoords);
+              }}
+              aria-label="Swap origin and destination"
+              title="Swap Origin & Destination"
+              className="mb-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#dadce0] bg-white text-[#5f6368] transition-colors hover:bg-[#f1f3f4] hover:text-[#1a73e8] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+            >
+              <ArrowUpDown className="h-4 w-4" />
+            </button>
+            <div className="flex-1">
+              <LocationAutocompleteInput
+                label="Destination"
+                value={destination}
+                onChangeText={setDestination}
+                onSelectCoords={setDestinationCoords}
+                required
+                biasCoords={originCoords || destinationCoords}
+                leftIcon={<Navigation className="h-4 w-4" />}
+                placeholder="e.g., Pune, Maharashtra"
+              />
+            </div>
           </div>
           <div>
             <Input
@@ -410,7 +519,7 @@ export const RoutePlannerPage: React.FC = () => {
 
           {/* 3 Alternative Route Cards */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            {activeTrip.routes.map((route) => (
+            {displayedRoutes.map((route) => (
               <RouteCard
                 key={route.id}
                 route={route}
@@ -425,7 +534,7 @@ export const RoutePlannerPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
             <div className="space-y-4 lg:col-span-2">
               <RouteMap
-                routes={activeTrip.routes}
+                routes={displayedRoutes}
                 selectedRouteId={selectedRoute?.id ?? null}
                 selectedCheckpointId={selectedCheckpoint?.id ?? null}
                 onSelectRoute={setSelectedRouteId}
@@ -447,7 +556,36 @@ export const RoutePlannerPage: React.FC = () => {
             </div>
 
             <div className="space-y-4">
-              {selectedCheckpoint && <WeatherCard checkpoint={selectedCheckpoint} />}
+              {inspectedCheckpoint && (
+                <WeatherCard
+                  checkpoint={inspectedCheckpoint}
+                  forecastPreviewLabel={
+                    forecastHourOffset > 0 ? `Forecast Slider Preview (+${forecastHourOffset}h)` : null
+                  }
+                />
+              )}
+              {(import.meta.env.DEV || import.meta.env.VITE_ENABLE_DEMO_LOGIN === 'true') && (
+                <div className="no-print rounded-2xl border border-[#dadce0] bg-[#f8f9fa] p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+                  <label
+                    htmlFor="simulate-threat-select"
+                    className="block font-bold text-[#202124] dark:text-slate-200"
+                  >
+                    Simulate Weather Threat (Test Risk Colors)
+                  </label>
+                  <select
+                    id="simulate-threat-select"
+                    value={threatPreset}
+                    onChange={(e) => setThreatPreset(e.target.value as 'live' | RiskLevel)}
+                    className="mt-1.5 w-full rounded-lg border border-[#dadce0] bg-white px-2.5 py-1.5 text-xs font-medium text-[#202124] dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="live">Live Forecast (Real Data)</option>
+                    <option value="Moderate">Moderate (28 mph Wind / Mist)</option>
+                    <option value="High">High (Dense Fog &amp; 39 mph Gale)</option>
+                    <option value="Severe">Severe (Black Ice &amp; Load Override)</option>
+                    <option value="No Travel">No Travel (Blizzard / 58 mph)</option>
+                  </select>
+                </div>
+              )}
               {selectedRoute && (
                 <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">

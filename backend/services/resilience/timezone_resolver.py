@@ -9,8 +9,13 @@ from domain.entities import Coordinate
 from domain.interfaces import TimezoneResolver
 
 
-def _pure_python_us_timezone(lat: float, lon: float) -> str:
+def _pure_python_timezone(lat: float, lon: float) -> str:
     """Deterministic pure-Python IANA timezone fallback when native h3/timezonefinder DLLs are unavailable."""
+    # India (IST)
+    if 6.0 <= lat <= 37.5 and 68.0 <= lon <= 97.5:
+        return "Asia/Kolkata"
+
+    # North America
     if 18.0 <= lat <= 72.0 and -170.0 <= lon <= -52.0:
         if lon <= -150.0 and lat >= 50.0:
             return "America/Anchorage"
@@ -24,11 +29,36 @@ def _pure_python_us_timezone(lat: float, lon: float) -> str:
             return "America/Chicago"
         return "America/New_York"
 
+    # Europe
+    if 35.0 <= lat <= 71.0 and -10.0 <= lon <= 32.0:
+        if lon <= 2.0:
+            return "Europe/London"
+        if lon <= 16.0:
+            return "Europe/Berlin"
+        return "Europe/Athens"
+
+    # Middle East / UAE
+    if 12.0 <= lat <= 32.0 and 34.0 <= lon <= 60.0:
+        return "Asia/Dubai"
+
+    # SE Asia / East Asia
+    if -10.0 <= lat <= 22.0 and 97.5 < lon <= 120.0:
+        return "Asia/Singapore"
+    if 22.0 < lat <= 46.0 and 120.0 < lon <= 146.0:
+        return "Asia/Tokyo"
+
+    # Australia
+    if -44.0 <= lat <= -10.0 and 112.0 <= lon <= 154.0:
+        return "Australia/Sydney"
+
     offset_hours = max(-12, min(12, round(lon / 15.0)))
     if offset_hours == 0:
         return "UTC"
     sign = "-" if offset_hours > 0 else "+"
     return f"Etc/GMT{sign}{abs(offset_hours)}"
+
+
+_pure_python_us_timezone = _pure_python_timezone
 
 
 @lru_cache(maxsize=1)
@@ -48,7 +78,7 @@ def _resolve_rounded(lat_r: float, lon_r: float) -> str:
         tz = finder.timezone_at(lat=lat_r, lng=lon_r)
         if tz:
             return str(tz)
-    return _pure_python_us_timezone(lat_r, lon_r)
+    return _pure_python_timezone(lat_r, lon_r)
 
 
 class TimezoneFinderResolver(TimezoneResolver):

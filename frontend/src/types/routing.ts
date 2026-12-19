@@ -132,10 +132,17 @@ export interface TripSummaryItem {
   has_no_travel_warning: boolean;
 }
 
+export interface CoordinateInput {
+  lat: number;
+  lon: number;
+}
+
 export interface PlanRoutePayload {
   origin: string;
   destination: string;
   waypoints?: string[];
+  origin_coords?: CoordinateInput | null;
+  destination_coords?: CoordinateInput | null;
   departure_time: string;
   load_weight_lbs: number;
   checkpoint_interval_miles: 10 | 25 | 50;
@@ -217,4 +224,11 @@ export interface SafeStopsResponse {
   lon: number;
   source: string;
   stops: SafeStopItem[];
+}
+
+export interface GeocodeSuggestion {
+  label: string;
+  lat: number;
+  lon: number;
+  place_type: string;
 }

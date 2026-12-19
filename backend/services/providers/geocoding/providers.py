@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from domain.entities import Coordinate, GeocodedLocation
 from domain.exceptions import DomainValidationError, EntityNotFoundError
 from domain.interfaces import GeocodingService, TimezoneResolver
@@ -83,17 +85,41 @@ class MapboxGeocodingService(GeocodingService):
         if not cleaned:
             raise DomainValidationError("Location query cannot be empty.")
 
-        data = await self._http.request_json(
-            provider=self.provider_name,
-            method="GET",
-            url="https://api.mapbox.com/search/geocode/v6/forward",
-            params={"q": cleaned, "limit": 1, "access_token": self._token},
-        )
-        features = data.get("features", [])
+        is_single_word = len(cleaned.split()) == 1 and "," not in cleaned
+        features: list[dict[str, Any]] = []
+        if is_single_word:
+            data = await self._http.request_json(
+                provider=self.provider_name,
+                method="GET",
+                url="https://api.mapbox.com/search/geocode/v6/forward",
+                params={
+                    "q": cleaned,
+                    "limit": 5,
+                    "types": "place,locality,district,region,country",
+                    "access_token": self._token,
+                },
+            )
+            features = data.get("features", [])
+        if not features:
+            data = await self._http.request_json(
+                provider=self.provider_name,
+                method="GET",
+                url="https://api.mapbox.com/search/geocode/v6/forward",
+                params={"q": cleaned, "limit": 5, "access_token": self._token},
+            )
+            features = data.get("features", [])
         if not features:
             raise EntityNotFoundError(f"Mapbox could not geocode '{cleaned}'.")
 
-        feature = features[0]
+        preferred_types = {"place", "locality", "district", "region", "country"}
+        feature = next(
+            (
+                f
+                for f in features
+                if str(f.get("properties", {}).get("feature_type", "")).lower() in preferred_types
+            ),
+            features[0],
+        )
         lon, lat = feature["geometry"]["coordinates"]
         coord = Coordinate(lat=float(lat), lon=float(lon))
         props = feature.get("properties", {})

@@ -33,9 +33,26 @@ const FitBoundsHelper: React.FC<{ routes: RouteItem[] }> = ({ routes }) => {
     routes.forEach((r) => r.geometry.forEach((pt) => allPoints.push(pt)));
     if (allPoints.length >= 2) {
       const bounds = L.latLngBounds(allPoints);
-      map.fitBounds(bounds, { padding: [36, 36] });
+      map.flyToBounds(bounds, { padding: [40, 40], duration: 0.75 });
     }
   }, [map, routes]);
+
+  return null;
+};
+
+const PanToCheckpointHelper: React.FC<{
+  selectedRoute: RouteItem | null;
+  selectedCheckpointId: string | null;
+}> = ({ selectedRoute, selectedCheckpointId }) => {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!selectedRoute || !selectedCheckpointId) return;
+    const cp = selectedRoute.checkpoints.find((c) => c.id === selectedCheckpointId);
+    if (cp) {
+      map.panTo([cp.lat, cp.lon], { animate: true });
+    }
+  }, [map, selectedRoute, selectedCheckpointId]);
 
   return null;
 };
@@ -101,6 +118,10 @@ export const RouteMap: React.FC<RouteMapProps> = ({
             }
           />
           <FitBoundsHelper routes={routes} />
+          <PanToCheckpointHelper
+            selectedRoute={selectedRoute}
+            selectedCheckpointId={selectedCheckpointId}
+          />
           <HeatmapLayer points={heatmapPoints} visible={showHeatmap} />
 
           {/* Draw non-selected routes underneath, selected route highlighted on top */}
@@ -204,7 +225,7 @@ export const RouteMap: React.FC<RouteMapProps> = ({
                       <RiskBadge level={cp.risk.risk_level} score={cp.risk.risk_score} size="sm" />
                     </div>
                     <p className="text-slate-600">
-                      ETA: {formatLocalEta(cp.eta_local_iso)} ({cp.timezone_name})
+                      ETA: {formatLocalEta(cp.eta_local_iso, cp.timezone_name)} ({cp.timezone_name})
                     </p>
                     {cp.weather && (
                       <div className="border-t border-slate-200 pt-1.5 space-y-0.5">

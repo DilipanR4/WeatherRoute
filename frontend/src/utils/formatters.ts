@@ -11,15 +11,24 @@ export function formatMiles(miles: number): string {
   return `${miles.toFixed(1)} mi`;
 }
 
-export function formatLocalEta(isoString: string): string {
+export function formatLocalEta(isoString: string, timeZone?: string): string {
   const dt = new Date(isoString);
   if (Number.isNaN(dt.getTime())) return isoString;
-  return dt.toLocaleString(undefined, {
+  const options: Intl.DateTimeFormatOptions = {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-  });
+    timeZoneName: 'short',
+  };
+  if (timeZone) {
+    try {
+      return dt.toLocaleString(undefined, { ...options, timeZone });
+    } catch {
+      // Fallback if timezone identifier is invalid
+    }
+  }
+  return dt.toLocaleString(undefined, options);
 }
 
 export const RISK_BADGE_STYLES: Record<

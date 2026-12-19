@@ -6,22 +6,28 @@ import { formatLocalEta } from '@/utils/formatters';
 
 interface WeatherCardProps {
   checkpoint: CheckpointItem;
+  forecastPreviewLabel?: string | null;
 }
 
-export const WeatherCard: React.FC<WeatherCardProps> = ({ checkpoint }) => {
+export const WeatherCard: React.FC<WeatherCardProps> = ({ checkpoint, forecastPreviewLabel }) => {
   const wx = checkpoint.weather;
   if (!wx) return null;
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    <div className="rounded-2xl border border-[#dadce0] bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#5f6368] dark:text-slate-400">
             Mile {checkpoint.distance_from_origin_miles.toFixed(1)} • {checkpoint.timezone_name}
           </p>
-          <p className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            ETA {formatLocalEta(checkpoint.eta_local_iso)}
+          <p className="text-sm font-bold text-[#202124] dark:text-slate-100">
+            ETA {formatLocalEta(checkpoint.eta_local_iso, checkpoint.timezone_name)}
           </p>
+          {forecastPreviewLabel && (
+            <p className="mt-0.5 text-[11px] font-semibold text-[#1a73e8]">
+              {forecastPreviewLabel}
+            </p>
+          )}
         </div>
         <RiskBadge level={checkpoint.risk.risk_level} score={checkpoint.risk.risk_score} size="sm" />
       </div>

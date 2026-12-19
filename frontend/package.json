@@ -23,7 +23,6 @@
     "react-dom": "^18.3.1",
     "react-leaflet": "^4.2.1",
     "react-router-dom": "^6.28.1",
-    "rollup": "npm:@rollup/wasm-node@^4.71.1",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
@@ -46,8 +45,5 @@
     "typescript": "^5.7.2",
     "vite": "^6.0.5",
     "vitest": "^2.1.8"
-  },
-  "overrides": {
-    "rollup": "npm:@rollup/wasm-node@^4.0.0"
   }
 }

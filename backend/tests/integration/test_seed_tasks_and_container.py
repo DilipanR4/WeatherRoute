@@ -91,8 +91,8 @@ def test_pure_python_timezone_resolver_coverage() -> None:
     assert _pure_python_us_timezone(34.05, -118.24) == "America/Los_Angeles"
     assert _pure_python_us_timezone(61.21, -155.0) == "America/Anchorage"
     assert _pure_python_us_timezone(21.30, -157.85) == "Pacific/Honolulu"
-    assert _pure_python_us_timezone(51.50, 0.12) == "UTC"
-    assert _pure_python_us_timezone(35.67, 139.65).startswith("Etc/GMT")
+    assert _pure_python_us_timezone(51.50, 0.12) == "Europe/London"
+    assert _pure_python_us_timezone(35.67, 139.65) == "Asia/Tokyo"
 
 
 @pytest.mark.asyncio

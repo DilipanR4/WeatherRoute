@@ -24,6 +24,7 @@ from domain.rules.checkpoint_engine import CheckpointEngine
 from domain.rules.eta_engine import ETAEngine
 from domain.rules.recommendation_engine import RecommendationEngine
 from domain.rules.risk_engine import RiskEngine
+from services.location_search import canonicalize_location_query
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,6 +259,9 @@ class RoutePlanningApplicationService:
                     load_weight_lbs=load_weight_lbs,
                     temperature_f=wx.temperature_f,
                     visibility_miles=wx.visibility_miles,
+                    wind_gust_mph=wx.wind_gust_mph,
+                    humidity_pct=wx.humidity_pct,
+                    condition_code=wx.condition_code,
                 )
                 evaluated_cps.append(
                     EvaluatedCheckpoint(checkpoint=cp, weather=wx, risk=assessment)
@@ -399,9 +403,13 @@ class RoutePlanningApplicationService:
                     display_name=query or f"{coords.lat:.4f}, {coords.lon:.4f}",
                     coordinate=coords,
                 )
-            return await self._geocoding.geocode(query)
+            return await self._geocoding.geocode(canonicalize_location_query(query))
 
-        wp_coros = [self._geocoding.geocode(wp) for wp in cmd.waypoints if wp.strip()]
+        wp_coros = [
+            self._geocoding.geocode(canonicalize_location_query(wp))
+            for wp in cmd.waypoints
+            if wp.strip()
+        ]
         origin_loc, dest_loc, *wp_locs = await asyncio.gather(
             _resolve_one(cmd.origin, cmd.origin_coords),
             _resolve_one(cmd.destination, cmd.destination_coords),

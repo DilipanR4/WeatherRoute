@@ -148,9 +148,10 @@ class MapboxRoutingService(RoutingService):
 
         routes: list[RawRouteData] = []
         for idx, r in enumerate(raw_routes[:alternatives]):
-            distance_m = float(r.get("distance", 0.0))
-            duration_s = int(round(float(r.get("duration", 0.0))))
-            typical_s = int(round(float(r.get("duration_typical", duration_s))))
+            distance_m = float(r.get("distance") or 0.0)
+            duration_s = int(round(float(r.get("duration") or 0.0)))
+            typical_val = r.get("duration_typical")
+            typical_s = int(round(float(typical_val))) if typical_val is not None else duration_s
             geom = _coords_from_geojson(r["geometry"]["coordinates"])
             routes.append(
                 RawRouteData(

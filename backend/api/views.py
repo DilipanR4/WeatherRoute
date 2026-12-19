@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from asgiref.sync import async_to_sync
@@ -623,3 +624,158 @@ class SafeStopsView(APIView):
 
         result = find_nearby_safe_stops(lat=lat, lon=lon)
         return Response(result, status=status.HTTP_200_OK)
+
+
+class GeocodeAutocompleteView(APIView):
+    """GET /geocode/autocomplete?q=...: Google Maps-style place & city suggestions."""
+
+    permission_classes = [IsDriverOrAbove]
+
+    @extend_schema(
+        tags=["Routing"],
+        parameters=[OpenApiParameter(name="q", type=str, required=True)],
+        summary="Return up to 5 geocoded place/city suggestions for autocomplete",
+    )
+    def get(self, request: Request) -> Response:
+        import os
+
+        from django.conf import settings as django_settings
+        from django.core.cache import cache
+
+        from services.location_search import fuzzy_suggest_locations
+        from services.resilience.http_client import ResilientHttpClient
+
+        query = request.query_params.get("q", "").strip()
+        if len(query) < 2:
+            return Response({"suggestions": []}, status=status.HTTP_200_OK)
+
+        try:
+            bias_lat = float(request.query_params.get("lat", 20.5937))
+            bias_lon = float(request.query_params.get("lon", 78.9629))
+        except ValueError:
+            bias_lat, bias_lon = 20.5937, 78.9629
+
+        cache_key = f"geo_ac:v3:{query.lower()}:{round(bias_lat, 1)}:{round(bias_lon, 1)}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return Response({"suggestions": cached}, status=status.HTTP_200_OK)
+
+        is_short_city_query = len(query.split()) <= 2 and "," not in query
+        fuzzy_matches = fuzzy_suggest_locations(query, limit=3) if is_short_city_query else []
+
+        client = ResilientHttpClient(timeout_seconds=8.0, max_retries=1)
+        provider = getattr(django_settings, "GEOCODING_PROVIDER", "nominatim").lower()
+        mapbox_token = getattr(django_settings, "MAPBOX_ACCESS_TOKEN", "") or os.getenv("MAPBOX_ACCESS_TOKEN", "")
+        suggestions: list[dict[str, Any]] = []
+
+        async def _fetch() -> list[dict[str, Any]]:
+            preferred_types = {"city", "town", "village", "county", "district", "state", "place", "locality", "region"}
+            # Primary: Photon OSM autocomplete (handles Indian city spellings & aliases fast)
+            try:
+                photon_data = await client.request_json(
+                    provider="photon",
+                    method="GET",
+                    url="https://photon.komoot.io/api/",
+                    params={"q": query, "limit": 8, "lat": bias_lat, "lon": bias_lon},
+                )
+                photon_out: list[dict[str, Any]] = []
+                seen_labels: set[str] = set()
+                for f in photon_data.get("features", []):
+                    lon, lat = f["geometry"]["coordinates"]
+                    props = f.get("properties", {})
+                    parts = [
+                        props.get("name"),
+                        props.get("city") if props.get("city") != props.get("name") else None,
+                        props.get("state"),
+                        props.get("country"),
+                    ]
+                    label = ", ".join(str(p) for p in parts if p)
+                    if not label or label.lower() in seen_labels:
+                        continue
+                    seen_labels.add(label.lower())
+                    ptype = str(props.get("type") or "place")
+                    photon_out.append(
+                        {
+                            "label": label,
+                            "lat": float(lat),
+                            "lon": float(lon),
+                            "place_type": ptype,
+                        }
+                    )
+                if photon_out:
+                    if is_short_city_query:
+                        photon_out.sort(
+                            key=lambda item: 0 if item["place_type"].lower() in preferred_types else 1
+                        )
+                    return photon_out[:5]
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Photon autocomplete fallback: %s", exc)
+
+            if provider == "mapbox" and mapbox_token:
+                data = await client.request_json(
+                    provider="mapbox",
+                    method="GET",
+                    url="https://api.mapbox.com/search/geocode/v6/forward",
+                    params={
+                        "q": query,
+                        "limit": 5,
+                        "autocomplete": "true",
+                        "access_token": mapbox_token,
+                    },
+                )
+                out: list[dict[str, Any]] = []
+                for f in data.get("features", []):
+                    lon, lat = f["geometry"]["coordinates"]
+                    props = f.get("properties", {})
+                    out.append(
+                        {
+                            "label": str(props.get("full_address") or props.get("name") or query),
+                            "lat": float(lat),
+                            "lon": float(lon),
+                            "place_type": str(props.get("feature_type") or "place"),
+                        }
+                    )
+                if out:
+                    out.sort(key=lambda item: 0 if item["place_type"].lower() in preferred_types else 1)
+                    return out
+
+            nom_base = getattr(django_settings, "NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org").rstrip("/")
+            data = await client.request_json(
+                provider="nominatim",
+                method="GET",
+                url=f"{nom_base}/search",
+                params={"q": query, "format": "jsonv2", "limit": 5},
+            )
+            out = []
+            for item in data.get("items", []):
+                out.append(
+                    {
+                        "label": str(item.get("display_name") or query),
+                        "lat": float(item["lat"]),
+                        "lon": float(item["lon"]),
+                        "place_type": str(item.get("type") or "place"),
+                    }
+                )
+            return out
+
+        try:
+            remote_suggestions = async_to_sync(_fetch)()
+        except Exception:  # noqa: BLE001
+            remote_suggestions = []
+
+        merged: list[dict[str, Any]] = []
+        seen_keys: set[str] = set()
+        for item in [*fuzzy_matches, *remote_suggestions]:
+            k = str(item["label"]).split(",")[0].strip().lower()
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            merged.append(item)
+            if len(merged) >= 5:
+                break
+
+        suggestions = merged
+        if suggestions:
+            cache.set(cache_key, suggestions, timeout=86400)
+
+        return Response({"suggestions": suggestions}, status=status.HTTP_200_OK)
