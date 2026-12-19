@@ -48,6 +48,9 @@ function extractAuthErrorMessage(err: unknown, mode: 'login' | 'register'): stri
   if (status === 404) {
     return 'Authentication endpoint not found (404). Check VITE_API_BASE_URL.';
   }
+  if (status === 405) {
+    return 'Method Not Allowed (405). Ensure VITE_API_BASE_URL starts with https:// and points to the backend.';
+  }
   if (status === 429) {
     return 'Too many authentication attempts. Please wait a minute and try again.';
   }
