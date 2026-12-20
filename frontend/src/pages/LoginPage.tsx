@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, Truck, User as UserIcon } from 'lucide-react';
-import { ApiConfigurationError, authApi } from '@/services/apiClient';
+import { apiConfig, ApiConfigurationError, authApi } from '@/services/apiClient';
 import { useAuthStore } from '@/store/useRoutingStore';
 import { useToastStore } from '@/store/useToastStore';
 import { Input } from '@/components/ui/Input';
@@ -13,6 +13,8 @@ function extractAuthErrorMessage(err: unknown, mode: 'login' | 'register'): stri
   }
 
   const axiosErr = err as {
+    code?: string;
+    message?: string;
     response?: {
       status?: number;
       data?: {
@@ -25,7 +27,18 @@ function extractAuthErrorMessage(err: unknown, mode: 'login' | 'register'): stri
   };
 
   if (!axiosErr?.response) {
-    return 'Unable to reach the authentication server. Verify the backend URL and CORS configuration.';
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return 'You appear to be offline. Check your internet connection and try again.';
+    }
+    if (axiosErr?.code === 'ECONNABORTED' || /timeout/i.test(axiosErr?.message ?? '')) {
+      return `Authentication request timed out waiting for ${apiConfig.baseUrl || 'the backend server'}. Please try again.`;
+    }
+    const target = apiConfig.baseUrl || 'the configured backend URL';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'this frontend origin';
+    return (
+      `Network or CORS error: unable to reach ${target}. ` +
+      `Verify VITE_API_BASE_URL and ensure the backend CORS settings allow ${origin}.`
+    );
   }
 
   const { status, data } = axiosErr.response;
