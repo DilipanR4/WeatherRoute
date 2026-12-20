@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, Truck, User as UserIcon } from 'lucide-react';
-import { authApi } from '@/services/apiClient';
+import { ApiConfigurationError, authApi } from '@/services/apiClient';
 import { useAuthStore } from '@/store/useRoutingStore';
 import { useToastStore } from '@/store/useToastStore';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 
 function extractAuthErrorMessage(err: unknown, mode: 'login' | 'register'): string {
+  if (err instanceof ApiConfigurationError) {
+    return err.message;
+  }
+
   const axiosErr = err as {
     response?: {
       status?: number;

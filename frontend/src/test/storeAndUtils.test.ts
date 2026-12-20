@@ -5,7 +5,7 @@ import {
   estimateFuelAndWeatherEta,
   simulateCheckpointRisk,
 } from '@/utils/exportDispatch';
-import { resolveApiBaseUrl } from '@/services/apiClient';
+import { ApiConfigurationError, getApiConfigState, resolveApiBaseUrl } from '@/services/apiClient';
 import { useRoutingStore } from '@/store/useRoutingStore';
 import { CheckpointItem, RouteItem } from '@/types/routing';
 
@@ -116,7 +116,24 @@ describe('Formatters and Zustand Store', () => {
   it('validates and normalizes VITE_API_BASE_URL', () => {
     expect(resolveApiBaseUrl('https://api.example.com/', true)).toBe('https://api.example.com');
     expect(resolveApiBaseUrl('api.example.com', true)).toBe('https://api.example.com');
-    expect(() => resolveApiBaseUrl('', true)).toThrow(/VITE_API_BASE_URL/);
+    expect(() => resolveApiBaseUrl('', true)).toThrow(ApiConfigurationError);
     expect(() => resolveApiBaseUrl('/auth', true)).toThrow(/relative paths/);
+  });
+
+  it('returns non-throwing config state when VITE_API_BASE_URL is missing in production', () => {
+    const prodMissing = getApiConfigState('', true);
+    expect(prodMissing.isValid).toBe(false);
+    expect(prodMissing.baseUrl).toBe('');
+    expect(prodMissing.error).toContain('VITE_API_BASE_URL');
+
+    const prodValid = getApiConfigState('https://my-backend.up.railway.app/', true);
+    expect(prodValid.isValid).toBe(true);
+    expect(prodValid.baseUrl).toBe('https://my-backend.up.railway.app');
+    expect(prodValid.error).toBeNull();
+
+    const devFallback = getApiConfigState('', false);
+    expect(devFallback.isValid).toBe(true);
+    expect(devFallback.baseUrl).toBe('http://localhost:8000');
+    expect(devFallback.error).toBeNull();
   });
 });

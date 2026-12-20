@@ -6,6 +6,7 @@ import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
 import { ToastNotifications } from '@/components/ui/ToastNotifications';
 import { RoutePlannerSkeleton } from '@/components/ui/LoadingSkeletons';
 import { MainLayout } from '@/layouts/MainLayout';
+import { apiConfig } from '@/services/apiClient';
 import { useAuthStore } from '@/store/useRoutingStore';
 
 const LoginPage = lazy(() => import('@/pages/LoginPage'));
@@ -36,6 +37,15 @@ export const App: React.FC = () => {
       <ThemeProvider>
         <QueryClientProvider client={queryClient}>
           <BrowserRouter>
+            {!apiConfig.isValid && apiConfig.error && (
+              <div
+                role="alert"
+                className="border-b border-amber-300 bg-amber-50 px-4 py-3 text-center text-sm font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
+              >
+                <span className="font-semibold">Configuration Warning: </span>
+                {apiConfig.error}
+              </div>
+            )}
             <ToastNotifications />
             <Suspense
               fallback={

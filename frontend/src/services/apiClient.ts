@@ -13,34 +13,76 @@ import {
   TripSummaryItem,
 } from '@/types/routing';
 
+export class ApiConfigurationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiConfigurationError';
+  }
+}
+
+export interface ApiConfigState {
+  baseUrl: string;
+  isValid: boolean;
+  error: string | null;
+}
+
 export function resolveApiBaseUrl(raw?: string, isProd = import.meta.env.PROD): string {
   const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
   if (!trimmed) {
     if (isProd) {
-      throw new Error('VITE_API_BASE_URL must be configured in production.');
+      throw new ApiConfigurationError(
+        'Backend API URL (VITE_API_BASE_URL) is not configured for production. ' +
+          'Set VITE_API_BASE_URL in your Vercel environment variables to your Railway backend URL ' +
+          'and redeploy.'
+      );
     }
     return 'http://localhost:8000';
   }
   if (trimmed.startsWith('/')) {
-    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}": relative paths are not allowed.`);
+    throw new ApiConfigurationError(
+      `Invalid VITE_API_BASE_URL "${trimmed}": relative paths are not allowed. Use a full https:// URL.`
+    );
   }
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let parsed: URL;
   try {
     parsed = new URL(withScheme);
   } catch {
-    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}".`);
+    throw new ApiConfigurationError(
+      `Invalid VITE_API_BASE_URL "${trimmed}": please provide a valid URL (e.g., https://your-backend.up.railway.app).`
+    );
   }
   if (!['http:', 'https:'].includes(parsed.protocol) || !parsed.hostname) {
-    throw new Error(`Invalid VITE_API_BASE_URL "${trimmed}".`);
+    throw new ApiConfigurationError(
+      `Invalid VITE_API_BASE_URL "${trimmed}": URL must use http:// or https:// and include a hostname.`
+    );
   }
   return parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, ''));
 }
 
-const API_BASE_URL = resolveApiBaseUrl(import.meta.env.VITE_API_BASE_URL);
+export function getApiConfigState(
+  raw: string | undefined = import.meta.env.VITE_API_BASE_URL,
+  isProd: boolean = import.meta.env.PROD
+): ApiConfigState {
+  try {
+    const baseUrl = resolveApiBaseUrl(raw, isProd);
+    return { baseUrl, isValid: true, error: null };
+  } catch (err) {
+    return {
+      baseUrl: '',
+      isValid: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Backend API URL (VITE_API_BASE_URL) is not configured properly.',
+    };
+  }
+}
+
+export const apiConfig = getApiConfigState();
 
 export const apiClient = axios.create({
-  baseURL: API_BASE_URL,
+  baseURL: apiConfig.baseUrl || undefined,
   timeout: 60_000,
   headers: {
     'Content-Type': 'application/json',
@@ -48,6 +90,13 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (!apiConfig.isValid) {
+    return Promise.reject(
+      new ApiConfigurationError(
+        apiConfig.error ?? 'Backend API URL (VITE_API_BASE_URL) is not configured.'
+      )
+    );
+  }
   const token = useAuthStore.getState().accessToken;
   if (token && config.headers) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -63,6 +112,10 @@ apiClient.interceptors.response.use(
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
+      if (!apiConfig.isValid || !apiConfig.baseUrl) {
+        useAuthStore.getState().clearSession();
+        return Promise.reject(error);
+      }
       const refreshToken = useAuthStore.getState().refreshToken;
       if (!refreshToken) {
         useAuthStore.getState().clearSession();
@@ -71,7 +124,7 @@ apiClient.interceptors.response.use(
 
       if (!refreshPromise) {
         refreshPromise = axios
-          .post<{ access: string; refresh: string }>(`${API_BASE_URL}/refresh-token`, {
+          .post<{ access: string; refresh: string }>(`${apiConfig.baseUrl}/refresh-token`, {
             refresh: refreshToken,
           })
           .then((res) => {

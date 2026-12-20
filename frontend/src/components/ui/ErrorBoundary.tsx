@@ -20,6 +20,16 @@ export class ErrorBoundary extends React.Component<
     return { hasError: true, errorMessage: error.message || 'Unexpected application error' };
   }
 
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    if (import.meta.env.DEV) {
+      console.error('ErrorBoundary caught an error:', error, info.componentStack);
+    }
+  }
+
+  private handleReset = (): void => {
+    this.setState({ hasError: false, errorMessage: '' });
+  };
+
   render(): React.ReactNode {
     if (this.state.hasError) {
       return (
@@ -34,13 +44,17 @@ export class ErrorBoundary extends React.Component<
           <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">
             {this.state.errorMessage}
           </p>
-          <Button
-            className="mt-6"
-            leftIcon={<RotateCcw className="h-4 w-4" />}
-            onClick={() => window.location.reload()}
-          >
-            Reload Application
-          </Button>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <Button variant="secondary" onClick={this.handleReset}>
+              Try Again
+            </Button>
+            <Button
+              leftIcon={<RotateCcw className="h-4 w-4" />}
+              onClick={() => window.location.reload()}
+            >
+              Reload Application
+            </Button>
+          </div>
         </div>
       );
     }
